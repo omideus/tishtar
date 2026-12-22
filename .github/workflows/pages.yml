@@ -1,0 +1,67 @@
+name: Tishtar
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 7 * * 3'
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Check WRM before deploying
+        type: boolean
+        default: false
+
+concurrency:
+  group: tishtar-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check weekly reports
+        if: github.event_name == 'schedule' || inputs.refresh
+        run: |
+          python -m pip install pdfplumber==0.11.9
+          python archive.py
+          python update.py
+      - run: python archive.py --site
+      - name: Save verified reports
+        if: github.event_name == 'schedule' || inputs.refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add -- data/weekly/*.json data/reports.json status.js
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Check WRM and publish validated reports'
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+          fi
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment
+
